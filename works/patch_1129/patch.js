@@ -16,8 +16,9 @@
   }
 
   // 串行加载：先图片，再音乐
-  loadScript('https://hsz75.github.io/works/patch_1129/img_upload.js', 'img_upload')
-    .then(() => loadScript('https://hsz75.github.io/works/patch_1129/music_btn.js', 'music_btn'))
-    .then(() => loadScript('https://hsz75.github.io/works/patch_1129/fb_img_del.js', 'fb_img_del'))
+  loadScript('https://hsz75.github.io/works/patch_1129/img_upload.js', '图片上传')
+    .then(() => loadScript('https://hsz75.github.io/works/patch_1129/music_btn.js', '音乐按钮'))
+    .then(() => loadScript('https://hsz75.github.io/works/patch_1129/fb_img_del.js', '反馈删除'))
+    .then(() => loadScript('https://hsz75.github.io/works/patch_1129/help_doc.js', '帮助文档'))
     .catch(err => console.error('补丁加载链路异常：', err));
 })();
