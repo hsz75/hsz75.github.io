@@ -129,7 +129,7 @@
     const box = document.createElement('div');
     box.className = 'tn-fb-fields';
     box.innerHTML =
-      '<p class="tn-fb-tip">本地图片记录只存在当前浏览器，换设备或清理缓存会丢失。填好下面的信息提交，管理员可据此定位并删除对应图片。<br>信息填得越多越好，管理员删除照片后会联系你</p>' +
+      '<p class="tn-fb-tip">本地图片记录只存在当前浏览器，换设备或清理缓存会丢失。填好下面的信息提交，管理员可据此定位并删除对应图片。<br>信息填得越多越好，管理员删除照片后会联系你。<br>也可以一次填多个。</p>' +
       '<label class="tn-fb-field"><span class="field-label">大致上传时间（必填）</span>' +
       '<input class="text-input tn-fb-input" type="datetime-local" data-f="time"></label>' +
       '<label class="tn-fb-field"><span class="field-label">文件名（必填）</span>' +
@@ -137,14 +137,17 @@
       '<label class="tn-fb-field"><span class="field-label">照片大小（可选）</span>' +
       '<input class="text-input tn-fb-input" type="text" data-f="size" placeholder="例如 2.4 MB"></label>' +
       '<label class="tn-fb-field"><span class="field-label">照片链接（可选）</span>' +
-      '<label class="tn-fb-field"><span class="field-label">调用的文档（可选，分享便签后填写此处）</span>' +
+      '<input class="text-input tn-fb-input" type="text" data-f="link" placeholder="在此填写图床链接"></label>' +
+      '<label class="tn-fb-field"><span class="field-label">调用这张图片的的文档（可选，分享便签后填写此处）</span>' +
       '<input class="text-input tn-fb-input" type="text" data-f="doc" placeholder="粘贴分享后的便签链接"></label>'+
-      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>';
+      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>'+
+      '<input class="text-input tn-fb-input" type="text" data-f="moreinfo" placeholder="在此填写其他有关图片的信息，越准确就越容易通过申请"></label>'
+      ;
     return box;
   }
 
   function readFields() {
-    const fields = { time: '', name: '', size: '', doc: '' };
+    const fields = { : '', name: '', size: '', doc: '' };
     $$('.tn-fb-input').forEach((input) => {
       const key = input.getAttribute('data-f');
       if (key in fields) fields[key] = String(input.value || '').trim();
@@ -160,7 +163,7 @@
     });
   }
 
-  function formatTimeValue(value) {
+  function formatValue(value) {
     if (!value) return '未填写';
     const parts = String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
     if (!parts) return value;
@@ -170,7 +173,7 @@
   function composeText(fields) {
     const lines = [
       MARK,
-      '大致上传时间：' + formatTimeValue(fields.time),
+      '大致上传时间：' + formatValue(fields.),
       '文件名：' + (fields.name || '未填写'),
       '照片大小：' + (fields.size || '未填写'),
       '调用的文档：' + (fields.doc || '未填写'),
