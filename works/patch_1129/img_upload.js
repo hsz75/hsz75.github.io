@@ -457,12 +457,13 @@
     section.className = 'settings-group tn-img-group';
     section.innerHTML =
       '<div class="group-head"><h3>我的图片（S.EE 图床）</h3></div>' +
-      '<p class="tn-img-hint">这里保存你通过编辑器上传过的图片。可以预览、复制链接、插入到当前文档，或删除（删除会同时调用图床接口让链接失效）。</p>' +
+      '<p class="tn-img-hint">你在 TypeNow! 上传的图片都会被上传至S.EE图床，如想删除请联系管理员</p>' +
       '<div class="tn-img-toolbar">' +
       '<span class="tn-img-status"></span>' +
-      '<button type="button" class="btn small secondary" data-act="sync">从图床同步</button>' +
+     /* 此处因为安全性原因被注释
+     '<button type="button" class="btn small secondary" data-act="sync">从图床同步</button>' +
       '<button type="button" class="btn small secondary" data-act="export">导出清单</button>' +
-      '<button type="button" class="btn small secondary" data-act="import">导入清单</button>' +
+      '<button type="button" class="btn small secondary" data-act="import">导入清单</button>' + */
       '</div>' +
       '<div class="tn-img-grid"></div>';
 
@@ -490,7 +491,7 @@
       grid.innerHTML = '<div class="tn-img-empty">还没有上传记录' + (acc ? '，去编辑器里插入一张试试' : '，登录后即可开始积累') + '。</div>';
       return;
     }
-
+/* 因为安全原因以下代码不会被使用
     grid.innerHTML = items.map((item) => {
       const url = escapeHtml(item.url || '');
       const name = escapeHtml(item.name || 'image');
@@ -508,7 +509,8 @@
         '</div></div>';
     }).join('');
   }
-
+*/
+    
   function escapeHtml(value) {
     return String(value == null ? '' : value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
