@@ -3,15 +3,14 @@
  * ------------------------------------------------------------------
  * 在「反馈与建议」弹窗里新增第三个选项卡「照片删除」。选中后：
  *   - 隐藏原「分类」选择与富文本编辑区（分类/邮箱逻辑不动）
- *   - 换成四个输入项：大致上传时间（必填，datetime-local）、文件名（必填）、
- *     照片大小（可选）、调用的文档（可选）
+ *   - 换成输入项：大致上传时间（必填，datetime-local）、文件名（必填）、
+ *     照片大小（可选）、照片链接（可选）、调用这张图片的文档（可选）、其他信息（可选）
  *   - 联系邮箱、人机验证、邮箱验证码、提交、保存草稿全部沿用站点原有实现
  *
  * 原理：填写的内容会同步写进站点隐藏的富文本编辑区，
  *       提交时由站点自己的 submit() 读取并组装成反馈正文，不改动任何后端逻辑。
  *
- * 依赖：typenow-image-cloud.inject.js（提供图片库与删除链接；本脚本可单独运行）
- * 挂载方式：与主脚本相同（HTML 引入 / 控制台粘贴 / 油猴）。
+ * 挂载方式：与其他补丁脚本一致（HTML 引入 / 控制台粘贴 / 油猴）。
  */
 (function () {
   'use strict';
@@ -21,6 +20,9 @@
   const DRAFT_KEY = 'typenow:photo-del-draft';
   const MARK = '【照片删除申请】';
   const CSS_ID = 'tn-fb-photo-style';
+
+  // 字段清单：新增字段只改这里 + buildFields 里的输入框，其余逻辑自动跟随
+  const FIELD_KEYS = ['time', 'name', 'size', 'link', 'doc', 'moreinfo'];
 
   let photoMode = false;
   let savedEditorHTML = '';
@@ -129,7 +131,8 @@
     const box = document.createElement('div');
     box.className = 'tn-fb-fields';
     box.innerHTML =
-      '<p class="tn-fb-tip">本地图片记录只存在当前浏览器，换设备或清理缓存会丢失。填好下面的信息提交，管理员可据此定位并删除对应图片。<br>信息填得越多越好，管理员删除照片后会联系你。<br>也可以一次填多个。</p>' +
+      '<p class="tn-fb-tip">本站不提供图片列表，上传记录不会在设置里展示。填好下面的信息提交，管理员可据此定位并删除对应图片。' +
+      '<br>信息填得越多越好，管理员删除照片后会联系你。<br>也可以一次填多张。</p>' +
       '<label class="tn-fb-field"><span class="field-label">大致上传时间（必填）</span>' +
       '<input class="text-input tn-fb-input" type="datetime-local" data-f="time"></label>' +
       '<label class="tn-fb-field"><span class="field-label">文件名（必填）</span>' +
@@ -138,19 +141,26 @@
       '<input class="text-input tn-fb-input" type="text" data-f="size" placeholder="例如 2.4 MB"></label>' +
       '<label class="tn-fb-field"><span class="field-label">照片链接（可选）</span>' +
       '<input class="text-input tn-fb-input" type="text" data-f="link" placeholder="在此填写图床链接"></label>' +
-      '<label class="tn-fb-field"><span class="field-label">调用这张图片的的文档（可选，分享便签后填写此处）</span>' +
-      '<input class="text-input tn-fb-input" type="text" data-f="doc" placeholder="粘贴分享后的便签链接"></label>'+
-      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>'+
-      '<input class="text-input tn-fb-input" type="text" data-f="moreinfo" placeholder="在此填写其他有关图片的信息，越准确就越容易通过申请"></label>'
-      ;
+      '<label class="tn-fb-field"><span class="field-label">调用这张图片的文档（可选，分享便签后填写此处）</span>' +
+      '<input class="text-input tn-fb-input" type="text" data-f="doc" placeholder="粘贴分享后的便签链接"></label>' +
+      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>' +
+      '<input class="text-input tn-fb-input" type="text" data-f="moreinfo" placeholder="在此填写其他有关图片的信息，越准确就越容易通过申请"></label>';
     return box;
   }
 
+  function emptyFields() {
+    const fields = {};
+    FIELD_KEYS.forEach((key) => { fields[key] = ''; });
+    return fields;
+  }
+
   function readFields() {
-    const fields = { : '', name: '', size: '', doc: '' };
+    const fields = emptyFields();
     $$('.tn-fb-input').forEach((input) => {
       const key = input.getAttribute('data-f');
-      if (key in fields) fields[key] = String(input.value || '').trim();
+      if (key && Object.prototype.hasOwnProperty.call(fields, key)) {
+        fields[key] = String(input.value || '').trim();
+      }
     });
     return fields;
   }
@@ -159,7 +169,8 @@
     if (!fields) return;
     $$('.tn-fb-input').forEach((input) => {
       const key = input.getAttribute('data-f');
-      if (key && fields[key] != null) input.value = fields[key];
+      if (!key) return;
+      if (fields[key] != null && fields[key] !== '') input.value = fields[key];
     });
   }
 
@@ -170,17 +181,19 @@
     return parts[0].replace('T', ' ');
   }
 
+  // 生成写进编辑区的正文；空字段统一写“未填写”，方便管理员扫读
   function composeText(fields) {
-    const lines = [
+    return [
       MARK,
-      '大致上传时间：' + formatValue(fields.),
+      '大致上传时间：' + formatValue(fields.time),
       '文件名：' + (fields.name || '未填写'),
       '照片大小：' + (fields.size || '未填写'),
+      '照片链接：' + (fields.link || '未填写'),
       '调用的文档：' + (fields.doc || '未填写'),
+      '其他信息：' + (fields.moreinfo || '未填写'),
       '',
       '说明：上述图片为本人通过编辑器上传到图床（S.EE）的文件，现申请删除，'
     ];
-    return lines;
   }
 
   // 把内容写进站点隐藏的富文本编辑区，让原有 submit() 直接读取。
@@ -190,7 +203,9 @@
     const fields = readFields();
     saveDraft(fields);
     const lines = composeText(fields);
-    editor.innerHTML = lines.map((line) => (line ? '<p>' + escapeHtml(line) + '</p>' : '<p><br></p>')).join('');
+    editor.innerHTML = lines
+      .map((line) => (line ? '<p>' + escapeHtml(line) + '</p>' : '<p><br></p>'))
+      .join('');
   }
 
   // ---------------------------------------------------------------- 模式切换
@@ -278,7 +293,6 @@
     if (editor && editor.nextSibling) form.insertBefore(box, editor.nextSibling);
     else if (editor) form.appendChild(box);
     else form.insertBefore(box, form.firstChild);
-
     box.addEventListener('input', () => { if (photoMode) syncToEditor(); });
   }
 
