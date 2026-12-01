@@ -1,25 +1,22 @@
-     (function () {
-        try {
-          var patch = document.createElement('script')
-          patch.src = 'https://hsz75.github.io/works/patch_1129/img_upload.js'
-          patch.async = true
-          patch.onerror = function () {}
-          ;(document.head || document.documentElement).appendChild(patch)
-        } catch (error) {
-          /* 补丁注入失败时静默忽略 */
-        }
-      })()
-          
-     (function () {
-        try {
-          var patch2 = document.createElement('script')
-          patch2.src = 'https://hsz75.github.io/works/patch_1129/music_btn.js'
-          patch2.async = true
-          patch2.onerror = function () {}
-          ;(document.head || document.documentElement).appendChild(patch2)
-        } catch (error) {
-          /* 补丁注入失败时静默忽略 */
-        }
-      })()
+(function () {
+  function loadScript(src, name) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src + '?v=' + Date.now(); // 加时间戳，绕过github缓存
+      s.onload = () => {
+        console.log(`✅ [patch] ${name} 加载成功`);
+        resolve();
+      };
+      s.onerror = (e) => {
+        console.error(`❌ [patch] ${name} 加载失败`, e);
+        reject(e);
+      };
+      (document.head || document.documentElement).appendChild(s);
+    });
+  }
 
-
+  // 串行加载：先图片，再音乐
+  loadScript('https://hsz75.github.io/works/patch_1129/img_upload.js', 'img_upload')
+    .then(() => loadScript('https://hsz75.github.io/works/patch_1129/music_btn.js', 'music_btn'))
+    .catch(err => console.error('补丁加载链路异常：', err));
+})();
