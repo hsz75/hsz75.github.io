@@ -1,5 +1,9 @@
 (function () {
   'use strict';
+  
+window.addEventListener("load", (event) => {
+  console.log("页面已完全加载");
+});
 
   // ======================== 配置区 ========================
   const CONFIG = {
