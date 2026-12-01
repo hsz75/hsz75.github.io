@@ -139,7 +139,7 @@
       '<label class="tn-fb-field"><span class="field-label">照片链接（可选）</span>' +
       '<label class="tn-fb-field"><span class="field-label">调用的文档（可选，分享便签后填写此处）</span>' +
       '<input class="text-input tn-fb-input" type="text" data-f="doc" placeholder="粘贴分享后的便签链接"></label>'+
-      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>' +;
+      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>';
     return box;
   }
 
