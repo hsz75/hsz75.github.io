@@ -129,15 +129,17 @@
     const box = document.createElement('div');
     box.className = 'tn-fb-fields';
     box.innerHTML =
-      '<p class="tn-fb-tip">本地图片记录只存在当前浏览器，换设备或清理缓存会丢失。填好下面的信息提交，管理员可据此定位并删除对应图片。</p>' +
+      '<p class="tn-fb-tip">本地图片记录只存在当前浏览器，换设备或清理缓存会丢失。填好下面的信息提交，管理员可据此定位并删除对应图片。<br>信息填得越多越好，管理员删除照片后会联系你</p>' +
       '<label class="tn-fb-field"><span class="field-label">大致上传时间（必填）</span>' +
       '<input class="text-input tn-fb-input" type="datetime-local" data-f="time"></label>' +
       '<label class="tn-fb-field"><span class="field-label">文件名（必填）</span>' +
       '<input class="text-input tn-fb-input" type="text" data-f="name" placeholder="例如 屏幕截图 2026-11-30 132050.jpg"></label>' +
       '<label class="tn-fb-field"><span class="field-label">照片大小（可选）</span>' +
       '<input class="text-input tn-fb-input" type="text" data-f="size" placeholder="例如 2.4 MB"></label>' +
+      '<label class="tn-fb-field"><span class="field-label">照片链接（可选）</span>' +
       '<label class="tn-fb-field"><span class="field-label">调用的文档（可选，分享便签后填写此处）</span>' +
-      '<input class="text-input tn-fb-input" type="text" data-f="doc" placeholder="粘贴分享后的便签链接"></label>';
+      '<input class="text-input tn-fb-input" type="text" data-f="doc" placeholder="粘贴分享后的便签链接"></label>'+
+      '<label class="tn-fb-field"><span class="field-label">其他信息（可选）</span>' +;
     return box;
   }
 
