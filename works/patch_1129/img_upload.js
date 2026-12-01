@@ -517,14 +517,14 @@
     section.className = 'settings-group tn-img-group';
     section.innerHTML =
       '<div class="group-head"><h3>我的图片（S.EE 图床）</h3></div>' +
-      '<p class="tn-img-hint">这里只显示本浏览器记录过的上传，不会拉取图床账号下的其它文件。' +
-      '每条记录都保存了对应的删除链接，可直接复制或在这里删除。</p>' +
+     /*注释1 '<p class="tn-img-hint">这里只显示本浏览器记录过的上传，不会拉取图床账号下的其它文件。' +
+      '每条记录都保存了对应的删除链接，可直接复制或在这里删除。</p>' +*/
       '<div class="tn-img-toolbar">' +
       '<span class="tn-img-status"></span>' +
       '<button type="button" class="btn small secondary" data-act="export">导出清单</button>' +
       '<button type="button" class="btn small secondary" data-act="import">导入清单</button>' +
       '</div>' +
-      '<div class="tn-img-grid"></div>';
+      //'<div class="tn-img-grid"></div>';
 
     section.addEventListener('click', onLibraryClick);
     return section;
@@ -535,16 +535,17 @@
     if (!section) return;
 
     const statusEl = $('.tn-img-status', section);
-    const grid = $('.tn-img-grid', section);
+    //const grid = $('.tn-img-grid', section);
     if (!statusEl || !grid) return;
 
     const acc = readAccount();
     const items = listItems();
     if (acc) {
-      statusEl.innerHTML = '当前账号：<b>' + escapeHtml(acc.email || acc.name || '') + '</b>　共 ' + items.length + ' 张。' +
-        '记录只存在本浏览器，换设备或清理缓存会丢失；若丢失，请到「反馈与建议 → 照片删除」提交上传时间与文件名。';
+     /*注释2 statusEl.innerHTML = '当前账号：<b>' + escapeHtml(acc.email || acc.name || '') + '</b>　共 ' + items.length + ' 张。' +
+        '记录只存在本浏览器，换设备或清理缓存会丢失；若丢失，请到「反馈与建议 → 照片删除」提交上传时间与文件名。'; */
+      statusEl.innerHTML = '若想删除已上传的图片，请使用反馈系统联系管理员删除';
     } else {
-      statusEl.innerHTML = '<b>未登录</b>：插入的图片只会内联保存在文档里，不会上传，也不会有删除链接。登录后才能上传到图床。';
+      statusEl.innerHTML = '<b>未登录</b>：插入的图片只会内联保存在文档里，不会上传。登录后才能上传到图床。';
     }
 
     if (!items.length) {
