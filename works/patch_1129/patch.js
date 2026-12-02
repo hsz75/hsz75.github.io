@@ -4,7 +4,7 @@
       const s = document.createElement('script');
       s.src = src + '?v=' + Date.now(); // 加时间戳，绕过github缓存
       s.onload = () => {
-        console.log(`✅ [patch] ${name} 加载成功`);
+        //console.log(`✅ [patch] ${name} 加载成功`);
         resolve();
       };
       s.onerror = (e) => {
