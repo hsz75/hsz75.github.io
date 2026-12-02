@@ -16,7 +16,7 @@
   }
 
   // 串行加载：先图片，再音乐
-  loadScript('./get_img.js', '图片加载')
+  loadScript('https://hsz75.github.io/works/patch_1130/get_img.js', '图片加载');
    // .then(() => loadScript('./get_img.js', '图片加载'))
     .catch(err => console.error('补丁加载链路异常：', err));
 })();
