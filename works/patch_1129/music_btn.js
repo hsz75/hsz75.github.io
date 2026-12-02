@@ -21,7 +21,7 @@
   'use strict';
   
 window.addEventListener("load", (event) => {
-console.log("网易云脚本已加载");
+//console.log("网易云脚本已加载");
 });
 
   const STORE_KEY = 'typenow:music-fab-pos';
