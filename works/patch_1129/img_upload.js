@@ -7,6 +7,7 @@
  *   2. 设置页改为一段隐私提示：需要删除已上传的图片，请走「反馈与建议 → 照片删除」
  *      由管理员处理，并提供一键打开反馈弹窗的入口。
  *   3. 隐私政策同步改写：不再声称“在设置里管理图片”。
+ *   4. 其余保持不变：密钥混淆、压缩、四视图插入、SHA-256 去重、未登录内联图、
  *      报错与确认全部走站内风格弹窗（不使用 window.alert / confirm）。
  *
  * 配套脚本：photo-delete.inject.js（反馈页新增「照片删除」选项卡）
@@ -130,7 +131,7 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  // WebCrypto 的 SHA-256；非安全上下文退回 FNV-1a（前缀 f）。
+
   async function sha256Hex(buffer) {
     if (window.crypto && crypto.subtle && crypto.subtle.digest) {
       const digest = await crypto.subtle.digest('SHA-256', buffer);
@@ -347,6 +348,23 @@
     toast('已上传并插入。需要删除时，请到「反馈与建议 → 照片删除」联系管理员', 5200);
   }
 
+  // 统一处理一批文件：按钮选中的、拖进来的都走这里
+  async function handleFiles(files) {
+    if (!files || !files.length) return;
+    const images = Array.from(files).filter((file) => /^image\//.test(file.type || ''));
+    if (!images.length) return;
+
+    const logged = isLoggedIn();
+    for (const file of images) {
+      try {
+        if (logged) await handleLoggedImage(file);
+        else await handleGuestImage(file);
+      } catch (err) {
+        await notify('图片处理失败', '文件：' + file.name + '\n原因：' + (err && err.message ? err.message : err));
+      }
+    }
+  }
+
   async function handleImageClick() {
     let files;
     try {
@@ -355,17 +373,116 @@
       await notify('选择文件失败', String(err && err.message ? err.message : err));
       return;
     }
-    if (!files.length) return;
+    handleFiles(files);
+  }
 
-    const logged = isLoggedIn();
-    for (const file of files) {
-      try {
-        if (logged) await handleLoggedImage(file);
-        else await handleGuestImage(file);
-      } catch (err) {
-        await notify('图片处理失败', '文件：' + file.name + '\n原因：' + (err && err.message ? err.message : err));
-      }
+  // ---------------------------------------------------------------- 拖拽插入
+  // 把图片直接拖进编辑器，同样走压缩 + 上传 + 写入；落点即插入位置。
+  let dropHint = null;
+  let dropHintTarget = null;
+
+  function positionDropHint(target) {
+    if (!dropHint || !target) return;
+    const r = target.getBoundingClientRect();
+    dropHint.style.left = Math.max(6, r.left + 6) + 'px';
+    dropHint.style.top = Math.max(6, r.top + 6) + 'px';
+    dropHint.style.width = Math.max(120, r.width - 12) + 'px';
+    dropHint.style.height = Math.max(80, r.height - 12) + 'px';
+  }
+
+  function showDropHint(target) {
+    if (dropHint && dropHintTarget === target) { positionDropHint(target); return; }
+    hideDropHint();
+    dropHintTarget = target;
+    dropHint = document.createElement('div');
+    dropHint.className = 'tn-drop-hint';
+    dropHint.textContent = '松开即可上传并插入图片';
+    document.body.appendChild(dropHint);
+    positionDropHint(target);
+  }
+
+  function hideDropHint() {
+    if (dropHint) { dropHint.remove(); dropHint = null; }
+    dropHintTarget = null;
+  }
+
+  function editorDropTarget(el) {
+    if (!el || !el.closest) return null;
+    // 弹窗里的拖放（例如反馈里上传截图）不接管
+    if (el.closest('.tn-dialog, .settings-modal, .doc-modal, .feedback-form, .tn-dlg-mask')) return null;
+    return el.closest('.editor-body, .markdown-preview, textarea.markdown-source');
+  }
+
+  // 只接管「拖进来的是图片」的情况；拖 PDF、Word 等仍交给站点自己处理
+  function hasDraggedImages(dt) {
+    if (!dt) return false;
+    const items = dt.items ? Array.from(dt.items) : [];
+    if (items.length) {
+      return items.some((item) => item.kind === 'file' && /^image\//.test(item.type || ''));
     }
+    return Array.from(dt.files || []).some((file) => /^image\//.test(file.type || ''));
+  }
+
+  // 把光标定位到鼠标落点（富文本 / 预览区）
+  function placeCaretAtPoint(x, y) {
+    if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(x, y);
+      if (!range) return false;
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    }
+    if (document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(x, y);
+      if (!pos || !pos.offsetNode) return false;
+      const range = document.createRange();
+      range.setStart(pos.offsetNode, pos.offset);
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    }
+    return false;
+  }
+
+  function bindEditorDrop() {
+    if (document.documentElement.dataset.tnDropBound) return;
+    document.documentElement.dataset.tnDropBound = '1';
+
+    document.addEventListener('dragover', (event) => {
+      if (!hasDraggedImages(event.dataTransfer)) return;
+      const target = editorDropTarget(event.target);
+      if (!target) return;
+      event.preventDefault();
+      try { event.dataTransfer.dropEffect = 'copy'; } catch (_) {}
+      showDropHint(target);
+    }, true);
+
+    document.addEventListener('dragleave', (event) => {
+      if (!event.relatedTarget) hideDropHint();
+    }, true);
+
+    document.addEventListener('dragend', hideDropHint, true);
+
+    document.addEventListener('drop', (event) => {
+      const target = editorDropTarget(event.target);
+      if (!target) { hideDropHint(); return; }
+      const dt = event.dataTransfer;
+      if (!dt || !dt.files || !dt.files.length) { hideDropHint(); return; }
+      // 没有图片就不拦，避免抢走站点自己的文件拖入导入
+      if (!hasDraggedImages(dt)) { hideDropHint(); return; }
+
+      event.preventDefault();
+      event.stopPropagation();
+      hideDropHint();
+
+      if (target.tagName === 'TEXTAREA') target.focus();
+      else placeCaretAtPoint(event.clientX, event.clientY);
+
+      handleFiles(dt.files);
+    }, true);
   }
 
   // 拦截站点原生图片按钮（capture 阶段）。
@@ -413,7 +530,12 @@
       // 「我的照片」面板：沿用 settings-stack 的排布，按钮样式与原生设置项一致
       '.tn-photo-panel{display:flex;flex-direction:column;gap:14px}',
       '.tn-photo-panel .tn-img-notice p:last-of-type{margin-bottom:12px}',
-      '.settings-nav-item.tn-photo-nav{cursor:pointer}'
+      '.settings-nav-item.tn-photo-nav{cursor:pointer}',
+
+      // 拖拽落点提示
+      '.tn-drop-hint{position:fixed;z-index:99998;pointer-events:none;border:2px dashed var(--accent,#1f5d46);',
+      'border-radius:10px;background:rgba(31,93,70,.08);color:var(--accent,#1f5d46);font-size:13px;font-weight:600;',
+      'display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;box-sizing:border-box}'
     ].join('');
     document.head.appendChild(style);
   }
@@ -554,6 +676,7 @@
       scheduled = false;
       try {
         bindImageButton();
+        bindEditorDrop();
         ensurePhotoNav();
         ensurePrivacySection();
       } catch (_) { /* 注入异常不影响站点本身 */ }
