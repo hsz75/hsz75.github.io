@@ -26,7 +26,7 @@
 
   if (window.__fdDishes) { window.__fdDishes.rescan(); return; }
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
 
   /* ---------- 1. 照片表：菜名关键词 → Pexels 照片 ---------- */
   /* 每条都已核对过图片内容与菜品对得上，by 为 Pexels 上的作者名 */
@@ -271,12 +271,20 @@
 
   var mo = new MutationObserver(function (muts) {
     for (var i = 0; i < muts.length; i++) {
+      // 子节点增删（React 首次挂载、换菜、换城市）
       if (muts[i].type === 'childList' && muts[i].addedNodes.length) { schedule(); return; }
+      // src 被改回原图（React 重渲染时直接改属性，不产生子节点变化）
+      if (muts[i].type === 'attributes') { schedule(); return; }
     }
   });
 
   if (document.documentElement) {
-    mo.observe(document.documentElement, { childList: true, subtree: true });
+    mo.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['src']
+    });
   }
   window.addEventListener('load', schedule);
   window.addEventListener('hashchange', schedule);
