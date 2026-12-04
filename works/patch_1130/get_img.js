@@ -1,23 +1,35 @@
 /* ============================================================
- * 饭搭子罗盘 · 菜品配图（按菜名实时联网取图）v2.0.0
+ * 饭搭子罗盘 · 菜品配图（三级回落取图）v3.0.0
  * ------------------------------------------------------------
- * 和上一版的区别：
- *   - 不再有「关键词规则表」，也不再内置任何离线照片；
- *   - 每张风味卡按它自己的菜名（优先英文名）去 Pexels 现搜一张图；
- *   - 图片和「摄影：xxx」在拿到结果之前，卡片图片区盖一层半透明加载遮挡；
- *   - 搜不到 / 超时 / 没网，就把遮挡撤掉、保持原图原署名，不制造裂图。
+ * 每张风味卡按菜名依次尝试三条路，拿到结果就替换图片和署名：
  *
- * 需要一次性配置 Pexels API Key（官方免费申请，无需信用卡）：
- *   方式一：控制台执行  localStorage.setItem('fd_pexels_key','你的KEY')  然后刷新
- *   方式二：访问站点时带上参数  ?fd_pexels=你的KEY  （脚本会自动存下来）
+ *   ① 官方 API（配了 Pexels Key 才走）
+ *      GET https://api.pexels.com/v1/search
  *
- * 调试：window.__fdLive   → { version, run(), stats, setKey(k), clearCache() }
+ *   ② 模拟浏览器请求（不需要 Key）
+ *      - 直连 Pexels 站内检索接口（v3 JSON）；
+ *      - 直连被 CORS / 反爬拦住时，经公共 CORS 代理再试同一接口；
+ *      - 还不行就抓 Pexels 搜索页 HTML，正则兜底解析图片与作者。
+ *
+ *   ③ 页面 DOM 兜底（前两级都失败时）
+ *      直接从当前卡片读取已有图片地址和「摄影：xxx」署名写回，
+ *      保持原图原署名，保证不会出现裂图或空署名。
+ *
+ * 加载未完成时，图片区盖半透明遮挡 + 转圈；结果预载成功才换图。
+ *
+ * 可选 Key 配置（不配也能跑，只是走不到第①级）：
+ *   控制台  localStorage.setItem('fd_pexels_key','你的KEY') 后刷新
+ *   或访问  站点/?fd_pexels=你的KEY
+ *
+ * 调试：window.__fdLive → { version, run(), stats, setKey(k), clearCache() }
  * ============================================================ */
 (function () {
   'use strict';
 
-  var VERSION = '2.0.0';
+  var VERSION = '3.0.0';
   var API = 'https://api.pexels.com/v1/search';
+  var WEB_API = 'https://www.pexels.com/en-us/api/v3/search/photos';
+  var WEB_PAGE = 'https://www.pexels.com/search/';
   var LS_KEY = 'fd_pexels_key';
   var SS_CACHE = 'fd_live_cache_v1';
 
@@ -51,9 +63,9 @@
     try { sessionStorage.setItem(SS_CACHE, JSON.stringify(CACHE)); } catch (e) {}
   }
 
-  var stats = { cards: 0, applied: 0, failed: 0, requests: 0 };
+  var stats = { cards: 0, applied: 0, viaApi: 0, viaWeb: 0, viaDom: 0, failed: 0, requests: 0 };
 
-  /* 取图失败的菜，记一笔，10 分钟内不再反复请求（否则会一直转圈重试） */
+  /* 取图失败的菜，记一笔，10 分钟内不再反复请求 */
   var FAIL = {};
   try { FAIL = JSON.parse(sessionStorage.getItem('fd_live_fail_v1') || '{}') || {}; } catch (e) { FAIL = {}; }
   var FAIL_TTL = 10 * 60 * 1000;
@@ -188,10 +200,13 @@
     link.setAttribute('title', '照片来源：Pexels · ' + (photo.by || ''));
   }
 
-  /* ---------- 联网检索 ---------- */
-  function fetchJson(url) {
-    var key = getKey();
-    var opt = { headers: { Authorization: key } };
+  /* ---------- 网络请求 ---------- */
+  function fetchText(url, withAuth) {
+    var opt = { headers: { Accept: 'application/json, text/html, */*', 'Accept-Language': 'en-US,en;q=0.9' } };
+    if (withAuth) {
+      var key = getKey();
+      if (key) opt.headers.Authorization = key;
+    }
     var ctrl = window.AbortController ? new AbortController() : null;
     if (ctrl) opt.signal = ctrl.signal;
     var timer = setTimeout(function () { try { ctrl && ctrl.abort(); } catch (e) {} }, 12000);
@@ -199,46 +214,176 @@
     return fetch(url, opt).then(function (r) {
       clearTimeout(timer);
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
+      return r.text();
     }, function (e) {
       clearTimeout(timer);
       throw e;
     });
   }
 
-  function pickPhoto(list, sig) {
+  function toJson(text) {
+    try { return JSON.parse(text); } catch (e) { return null; }
+  }
+
+  /* 公共 CORS 代理：直连被拦时依次尝试 */
+  var PROXIES = [
+    function (t) { return 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(t); },
+    function (t) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(t); }
+  ];
+
+  /* ---------- 结果归一化 ---------- */
+  function pickPhoto(list, sig, via) {
+    if (!list || !list.length) return null;
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
-      if (!p || !p.src) continue;
-      var url = p.src.large2x || p.src.large || p.src.original;
+      if (!p) continue;
+      var src = p.src || p.image || {};
+      var url = src.large2x || src.large || src.original || p.url_image || p.image_url;
       if (!url) continue;
-      var owner = usedIds[p.id];
+      var id = p.id || p.photo_id || String(i);
+      var owner = usedIds[id];
       if (owner && owner !== sig) continue;
-      return { id: p.id, url: url, by: p.photographer || 'Pexels', page: p.url || ('https://www.pexels.com/photo/' + p.id + '/') };
+
+      var by = p.photographer;
+      if (by && typeof by === 'object') { by = by.name || (by.user && by.user.name) || ''; }
+      if (!by) {
+        var u = p.user || p.author;
+        if (u) by = u.name || '';
+      }
+      by = by || 'Pexels';
+      var page = p.url || p.link || ('https://www.pexels.com/photo/' + id + '/');
+      if (p.photographer_url) page = p.photographer_url;
+
+      return { id: id, url: url, by: by, page: page, via: via };
     }
     return null;
   }
 
-  function queryOne(q) {
-    var url = API + '?query=' + encodeURIComponent(q) + '&per_page=12&orientation=landscape';
-    return fetchJson(url).then(function (j) { return (j && j.photos) || []; });
+  function listFromJson(j) {
+    if (!j) return [];
+    return j.photos || j.data || j.results || j.records || [];
   }
 
-  /* 先用英文名搜（命中率高），没有再退回中文名 */
-  function search(dish) {
-    var qs = [];
-    if (dish.en) qs.push(dish.en);
-    if (dish.name && dish.name !== dish.en) qs.push(dish.name);
-    if (!qs.length) return Promise.resolve(null);
+  /* ---------- 第①级：官方 API ---------- */
+  function apiQuery(q) {
+    var url = API + '?query=' + encodeURIComponent(q) + '&per_page=12&orientation=landscape';
+    return fetchText(url, true).then(toJson).then(function (j) {
+      return listFromJson(j);
+    });
+  }
 
+  function apiSearch(dish) {
+    var qs = buildQueries(dish);
     function step(i) {
       if (i >= qs.length) return Promise.resolve(null);
-      return queryOne(qs[i]).then(function (list) {
-        var hit = pickPhoto(list, dish.sig);
+      return apiQuery(qs[i]).then(function (list) {
+        var hit = pickPhoto(list, dish.sig, 'api');
         return hit || step(i + 1);
       }, function () { return step(i + 1); });
     }
     return step(0);
+  }
+
+  /* ---------- 第②级：模拟浏览器请求（免 Key） ---------- */
+  function webTarget(q, asJson) {
+    if (asJson) return WEB_API + '?query=' + encodeURIComponent(q) + '&per_page=12&orientation=landscape';
+    return WEB_PAGE + encodeURIComponent(q) + '/';
+  }
+
+  function webJsonQuery(q) {
+    var direct = webTarget(q, true);
+    var attempts = [direct];
+    for (var i = 0; i < PROXIES.length; i++) attempts.push(PROXIES[i](direct));
+
+    function tryAt(i) {
+      if (i >= attempts.length) return Promise.resolve(null);
+      return fetchText(attempts[i], false).then(function (text) {
+        var j = toJson(text);
+        if (!j) throw new Error('not json');
+        var list = listFromJson(j);
+        return list.length ? list : null;
+      }, function () { return tryAt(i + 1); });
+    }
+    return tryAt(0);
+  }
+
+  /* HTML 兜底：从搜索页源码里正则抠图片 CDN 地址和作者 */
+  function webHtmlQuery(q) {
+    var direct = webTarget(q, false);
+    var attempts = [direct];
+    for (var i = 0; i < PROXIES.length; i++) attempts.push(PROXIES[i](direct));
+
+    function parse(text) {
+      if (!text) return [];
+      var out = [], seen = {};
+      var re = /https:\/\/images\.pexels\.com\/photos\/(\d+)\/[^"'\\\s)]+/g;
+      var m;
+      while ((m = re.exec(text)) && out.length < 12) {
+        var id = m[1], u = m[0];
+        if (seen[id]) continue;
+        seen[id] = 1;
+        var byMatch = new RegExp('"photographer"\\s*:\\s*\\{?"?name"?\\s*:\\s*"([^"]+)"').exec(text);
+        var userMatch = new RegExp('"user"\\s*:\\s*\\{?"?name"?\\s*:\\s*"([^"]+)"').exec(text);
+        out.push({
+          id: id,
+          src: { large: u },
+          photographer: (byMatch && byMatch[1]) || (userMatch && userMatch[1]) || 'Pexels',
+          link: 'https://www.pexels.com/photo/' + id + '/'
+        });
+      }
+      return out;
+    }
+
+    function tryAt(i) {
+      if (i >= attempts.length) return Promise.resolve([]);
+      return fetchText(attempts[i], false).then(parse, function () { return tryAt(i + 1); });
+    }
+    return tryAt(0);
+  }
+
+  function webSearch(dish) {
+    var qs = buildQueries(dish);
+    function step(i) {
+      if (i >= qs.length) return Promise.resolve(null);
+      var q = qs[i];
+      return webJsonQuery(q).then(function (list) {
+        var hit = pickPhoto(list, dish.sig, 'web');
+        if (hit) return hit;
+        return webHtmlQuery(q).then(function (list2) {
+          return pickPhoto(list2, dish.sig, 'web') || step(i + 1);
+        });
+      }, function () { return step(i + 1); });
+    }
+    return step(0);
+  }
+
+  function buildQueries(dish) {
+    var qs = [];
+    if (dish.en) qs.push(dish.en);
+    if (dish.name && dish.name !== dish.en) qs.push(dish.name);
+    return qs;
+  }
+
+  /* ---------- 第③级：DOM 兜底（原图 + 原署名） ---------- */
+  function domFallback(img, link) {
+    var url = img && (img.getAttribute('src') || '');
+    if (!url) return null;
+    return {
+      id: 'dom',
+      url: url,
+      by: link ? (link.getAttribute('data-fd-text') || link.textContent || '').trim() : '',
+      page: link ? (link.getAttribute('data-fd-href') || link.getAttribute('href') || '') : '',
+      via: 'dom'
+    };
+  }
+
+  /* ---------- 三级回落 ---------- */
+  function resolve(dish, img, link) {
+    var p = Promise.resolve(null);
+    if (getKey()) p = p.then(function (hit) { return hit || apiSearch(dish); });
+    p = p.then(function (hit) { return hit || webSearch(dish); });
+    p = p.then(function (hit) { return hit || domFallback(img, link); });
+    return p;
   }
 
   /* ---------- 主流程 ---------- */
@@ -254,7 +399,7 @@
       var dish = dishOf(it.card, img);
       var cached = CACHE[dish.sig];
 
-      // 已经有结果：直接对齐（React 重渲染把 src / 署名写回去时靠这里救）
+      // 已有结果：直接对齐（React 重渲染把 src / 署名写回去时靠这里救）
       if (cached && cached.url) {
         hideShade(img);
         if (img.getAttribute('src') !== cached.url) {
@@ -266,8 +411,6 @@
         continue;
       }
 
-      if (!getKey()) { noKeyOnce(); continue; }
-
       // 这道菜刚刚搜过、没搜到：别转圈，保持原图原署名
       if (isFailed(dish.sig)) {
         hideShade(img);
@@ -278,6 +421,9 @@
         continue;
       }
 
+      // 已经处理完的卡：观察者重复触发时不再拉起新一轮
+      if (img.getAttribute('data-fd-state') === 'done') continue;
+
       // 正在请求同一道菜：别重复发
       if (img.getAttribute('data-fd-state') === 'loading' && img.getAttribute('data-fd-sig') === dish.sig) continue;
 
@@ -287,7 +433,7 @@
       paintLoading(it.link);
 
       (function (item, d, image) {
-        search(d).then(function (res) {
+        resolve(d, image, item.link).then(function (res) {
           if (!res) {
             image.removeAttribute('data-fd-state');
             hideShade(image);
@@ -296,16 +442,26 @@
             stats.failed++;
             return;
           }
+
           var pre = new Image();
           pre.onload = function () {
-            usedIds[res.id] = d.sig;
-            CACHE[d.sig] = res;
-            saveCache();
+            if (res.via !== 'dom') {
+              usedIds[res.id] = d.sig;
+              CACHE[d.sig] = res;
+              saveCache();
+            }
             image.removeAttribute('srcset');
             image.setAttribute('src', res.url);
             image.style.objectFit = 'cover';
             image.setAttribute('data-fd-state', 'done');
-            paintCredit(item.link, res);
+
+            if (res.via === 'dom') {
+              restoreCredit(item.link);
+              stats.viaDom++;
+            } else {
+              paintCredit(item.link, res);
+              if (res.via === 'api') stats.viaApi++; else stats.viaWeb++;
+            }
             hideShade(image);
             stats.applied++;
           };
@@ -325,17 +481,6 @@
           stats.failed++;
         });
       })(it, dish, img);
-    }
-  }
-
-  var warned = false;
-  function noKeyOnce() {
-    if (warned) return;
-    warned = true;
-    if (window.console) {
-      console.warn('[饭搭子·配图] 还没有配置 Pexels API Key，图片暂不替换。\n' +
-        '配置方法：控制台执行 localStorage.setItem("fd_pexels_key","你的KEY") 后刷新；\n' +
-        '或访问 站点/?fd_pexels=你的KEY 一次即可。');
     }
   }
 
@@ -382,6 +527,7 @@
   pass();
 
   if (window.console) {
-    console.info('[饭搭子·配图] v' + VERSION + ' 已载入（按菜名实时联网取图' + (getKey() ? '，Key 已配置' : '，等待配置 Key') + '）');
+    console.info('[饭搭子·配图] v' + VERSION + ' 已载入（三级回落：API → 模拟浏览器请求 → DOM 兜底' +
+      (getKey() ? '，Key 已配置' : '，未配置 Key') + '）');
   }
 })();
