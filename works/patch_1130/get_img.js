@@ -1,5 +1,5 @@
 /* ============================================================
- * 饭搭子罗盘 · 菜品配图（三级回落取图）v3.0.0
+ * 饭搭子罗盘 · 菜品配图（三级回落取图）v3.1.0
  * ------------------------------------------------------------
  * 每张风味卡按菜名依次尝试三条路，拿到结果就替换图片和署名：
  *
@@ -26,7 +26,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.0.0';
+  var VERSION = '3.1.0';
   var API = 'https://api.pexels.com/v1/search';
   var WEB_API = 'https://www.pexels.com/en-us/api/v3/search/photos';
   var WEB_PAGE = 'https://www.pexels.com/search/';
@@ -80,6 +80,12 @@
     return !!t && (Date.now() - t) < FAIL_TTL;
   }
 
+  /* 联网取图整体不可用（被跨域策略挡死）时，短时间内不再逐卡撞墙 */
+  var WEB_DOWN = 0;
+  var WEB_DOWN_TTL = 5 * 60 * 1000;
+  function webDown() { return !!WEB_DOWN && (Date.now() - WEB_DOWN) < WEB_DOWN_TTL; }
+  function markWebDown() { WEB_DOWN = Date.now(); }
+
   var usedIds = {};
   for (var k0 in CACHE) {
     if (CACHE[k0] && CACHE[k0].id) usedIds[CACHE[k0].id] = k0;
@@ -100,7 +106,29 @@
       '.fd-tip{font-size:12px;letter-spacing:.02em;color:#e8efe9;text-shadow:0 1px 3px rgba(0,0,0,.65)}',
       '@keyframes fd-turn{to{transform:rotate(360deg)}}',
       '@keyframes fd-fade{from{opacity:0}to{opacity:1}}',
-      '@media (prefers-reduced-motion: reduce){.fd-spin{animation-duration:2.4s}}'
+      '@media (prefers-reduced-motion: reduce){.fd-spin{animation-duration:2.4s}}',
+
+      /* 取不到外部图时的角标 */
+      '.fd-note{position:absolute;right:8px;bottom:8px;padding:3px 8px;border-radius:999px;font-size:11px;',
+      'background:rgba(12,16,13,.74);color:#e3ece6;z-index:5;letter-spacing:.01em;cursor:pointer;',
+      'transition:background .15s ease}',
+      '.fd-note:hover{background:rgba(20,28,22,.92)}',
+
+      /* 底部一次性配置条 */
+      '.fd-keybar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99999;display:flex;',
+      'align-items:center;gap:10px;flex-wrap:wrap;max-width:min(700px,94vw);padding:12px 14px;border-radius:14px;',
+      'background:rgba(22,28,24,.97);color:#e8efe9;border:1px solid rgba(255,255,255,.14);',
+      'box-shadow:0 12px 34px rgba(0,0,0,.45);font-size:12.5px;line-height:1.55;animation:fd-fade .2s ease-out}',
+      '.fd-kb-txt{flex:1 1 240px;min-width:190px}',
+      '.fd-kb-txt b{font-size:13px}',
+      '.fd-kb-txt span{opacity:.76}',
+      '.fd-kb-inp{flex:0 0 170px;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.18);',
+      'background:rgba(0,0,0,.35);color:#e8efe9;font-size:12px;outline:none}',
+      '.fd-kb-ok{flex:0 0 auto;padding:7px 11px;border-radius:8px;border:0;background:#6fae8b;color:#0f1511;',
+      'font-weight:600;font-size:12px;cursor:pointer}',
+      '.fd-kb-x{flex:0 0 auto;width:24px;height:24px;border-radius:50%;border:0;background:rgba(255,255,255,.12);',
+      'color:#cfdcd2;font-size:15px;line-height:1;cursor:pointer}',
+      '@media (max-width:620px){.fd-kb-inp{flex:1 1 100%}}'
     ].join('');
     (document.head || document.documentElement).appendChild(st);
   }
@@ -125,6 +153,83 @@
     var host = img && img.parentElement;
     var old = host && host.querySelector('.fd-shade');
     if (old) old.parentNode.removeChild(old);
+  }
+
+  /* ---------- 取不到外部图时的提示 ---------- */
+  function noteOffline(img, hasKey) {
+    var host = img && img.parentElement;
+    if (!host) return;
+    var old = host.querySelector('.fd-note');
+    if (old) old.parentNode.removeChild(old);
+    var d = document.createElement('div');
+    d.className = 'fd-note';
+    d.textContent = hasKey ? '图源无响应 · 点此重试' : '未接入图源 · 点此配置';
+    d.addEventListener('click', function () {
+      if (!getKey()) { keyBarOnce(); return; }
+      FAIL = {};
+      WEB_DOWN = 0;
+      try { sessionStorage.removeItem('fd_live_fail_v1'); } catch (e) {}
+      clearNotes();
+      clearStates();
+      pass();
+    });
+    host.appendChild(d);
+  }
+
+  function clearNotes() {
+    var list = document.querySelectorAll('.fd-note');
+    for (var i = 0; i < list.length; i++) list[i].parentNode.removeChild(list[i]);
+    var bar = document.getElementById('fd-keybar');
+    if (bar) bar.parentNode.removeChild(bar);
+  }
+
+  function clearStates() {
+    var imgs = document.querySelectorAll('img[data-fd-state]');
+    for (var i = 0; i < imgs.length; i++) {
+      imgs[i].removeAttribute('data-fd-state');
+      imgs[i].removeAttribute('data-fd-sig');
+    }
+  }
+
+  /* 底部配置条：只在需要时出现一次，保存 Key 后立即重跑 */
+  function keyBarOnce() {
+    if (document.getElementById('fd-keybar')) return;
+    var bar = document.createElement('div');
+    bar.id = 'fd-keybar';
+    bar.className = 'fd-keybar';
+    bar.innerHTML =
+      '<div class="fd-kb-txt"><b>菜品配图未生效</b><br>' +
+      '<span>浏览器禁止跨域直连图库，所以只能保留原图。填一个免费 Pexels API Key 即可按菜名换图。</span></div>' +
+      '<input class="fd-kb-inp" type="text" placeholder="粘贴 Pexels API Key" autocomplete="off" spellcheck="false">' +
+      '<button class="fd-kb-ok" type="button">保存并换图</button>' +
+      '<button class="fd-kb-x" type="button" aria-label="关闭">×</button>';
+    document.body.appendChild(bar);
+
+    var inp = bar.querySelector('.fd-kb-inp');
+    bar.querySelector('.fd-kb-x').addEventListener('click', function () {
+      if (bar.parentNode) bar.parentNode.removeChild(bar);
+    });
+    bar.querySelector('.fd-kb-ok').addEventListener('click', function () {
+      var v = (inp.value || '').trim();
+      if (!v) { inp.focus(); return; }
+      try { localStorage.setItem(LS_KEY, v); } catch (e) {}
+      CACHE = {};
+      usedIds = {};
+      FAIL = {};
+      WEB_DOWN = 0;
+      try {
+        sessionStorage.removeItem(SS_CACHE);
+        sessionStorage.removeItem('fd_live_fail_v1');
+      } catch (e) {}
+      clearNotes();
+      clearStates();
+      if (bar.parentNode) bar.parentNode.removeChild(bar);
+      pass();
+      if (window.console) console.info('[饭搭子·配图] Key 已保存，开始按菜名重新取图');
+    });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') bar.querySelector('.fd-kb-ok').click();
+    });
   }
 
   /* ---------- 卡片与菜名 ---------- */
@@ -201,7 +306,7 @@
   }
 
   /* ---------- 网络请求 ---------- */
-  function fetchText(url, withAuth) {
+  function fetchText(url, withAuth, timeoutMs) {
     var opt = { headers: { Accept: 'application/json, text/html, */*', 'Accept-Language': 'en-US,en;q=0.9' } };
     if (withAuth) {
       var key = getKey();
@@ -209,7 +314,7 @@
     }
     var ctrl = window.AbortController ? new AbortController() : null;
     if (ctrl) opt.signal = ctrl.signal;
-    var timer = setTimeout(function () { try { ctrl && ctrl.abort(); } catch (e) {} }, 12000);
+    var timer = setTimeout(function () { try { ctrl && ctrl.abort(); } catch (e) {} }, timeoutMs || 12000);
     stats.requests++;
     return fetch(url, opt).then(function (r) {
       clearTimeout(timer);
@@ -295,16 +400,12 @@
     var attempts = [direct];
     for (var i = 0; i < PROXIES.length; i++) attempts.push(PROXIES[i](direct));
 
-    function tryAt(i) {
-      if (i >= attempts.length) return Promise.resolve(null);
-      return fetchText(attempts[i], false).then(function (text) {
-        var j = toJson(text);
-        if (!j) throw new Error('not json');
-        var list = listFromJson(j);
-        return list.length ? list : null;
-      }, function () { return tryAt(i + 1); });
-    }
-    return tryAt(0);
+    return raceParse(attempts, function (text) {
+      var j = toJson(text);
+      if (!j) return null;
+      var list = listFromJson(j);
+      return list.length ? list : null;
+    });
   }
 
   /* HTML 兜底：从搜索页源码里正则抠图片 CDN 地址和作者 */
@@ -313,8 +414,8 @@
     var attempts = [direct];
     for (var i = 0; i < PROXIES.length; i++) attempts.push(PROXIES[i](direct));
 
-    function parse(text) {
-      if (!text) return [];
+    return raceParse(attempts, function (text) {
+      if (!text) return null;
       var out = [], seen = {};
       var re = /https:\/\/images\.pexels\.com\/photos\/(\d+)\/[^"'\\\s)]+/g;
       var m;
@@ -331,17 +432,31 @@
           link: 'https://www.pexels.com/photo/' + id + '/'
         });
       }
-      return out;
-    }
+      return out.length ? out : null;
+    });
+  }
 
-    function tryAt(i) {
-      if (i >= attempts.length) return Promise.resolve([]);
-      return fetchText(attempts[i], false).then(parse, function () { return tryAt(i + 1); });
-    }
-    return tryAt(0);
+  /* 直连与各代理并行，谁先解析出有效结果就用谁 */
+  function raceParse(urls, parse) {
+    return new Promise(function (resolve) {
+      var left = urls.length, settled = false;
+      if (!left) return resolve(null);
+      urls.forEach(function (u) {
+        fetchText(u, false, 5000).then(function (txt) {
+          if (settled) return;
+          var r = null;
+          try { r = parse(txt); } catch (e) { r = null; }
+          if (r) { settled = true; resolve(r); }
+          else if (--left === 0) { settled = true; resolve(null); }
+        }, function () {
+          if (--left === 0 && !settled) { settled = true; resolve(null); }
+        });
+      });
+    });
   }
 
   function webSearch(dish) {
+    if (webDown()) return Promise.resolve(null);
     var qs = buildQueries(dish);
     function step(i) {
       if (i >= qs.length) return Promise.resolve(null);
@@ -354,7 +469,11 @@
         });
       }, function () { return step(i + 1); });
     }
-    return step(0);
+    return step(0).then(function (r) {
+      // 这一轮彻底拿不到：短时间内的其他卡不再重复撞墙，直接走兜底
+      if (!r) markWebDown();
+      return r;
+    });
   }
 
   function buildQueries(dish) {
@@ -434,35 +553,34 @@
 
       (function (item, d, image) {
         resolve(d, image, item.link).then(function (res) {
-          if (!res) {
+          // 三级都没拿到外部图：撤遮罩、保留原图原署名，并明确告诉用户原因
+          if (!res || res.via === 'dom') {
             image.removeAttribute('data-fd-state');
             hideShade(image);
             restoreCredit(item.link);
             markFail(d.sig);
-            stats.failed++;
+            stats.viaDom++;
+            noteOffline(image, !!getKey());
+            if (!getKey()) keyBarOnce();
             return;
           }
 
           var pre = new Image();
           pre.onload = function () {
-            if (res.via !== 'dom') {
-              usedIds[res.id] = d.sig;
-              CACHE[d.sig] = res;
-              saveCache();
-            }
+            usedIds[res.id] = d.sig;
+            CACHE[d.sig] = res;
+            saveCache();
             image.removeAttribute('srcset');
             image.setAttribute('src', res.url);
             image.style.objectFit = 'cover';
             image.setAttribute('data-fd-state', 'done');
 
-            if (res.via === 'dom') {
-              restoreCredit(item.link);
-              stats.viaDom++;
-            } else {
-              paintCredit(item.link, res);
-              if (res.via === 'api') stats.viaApi++; else stats.viaWeb++;
-            }
+            paintCredit(item.link, res);
+            if (res.via === 'api') stats.viaApi++; else stats.viaWeb++;
             hideShade(image);
+            var host = image.parentElement;
+            var note = host && host.querySelector('.fd-note');
+            if (note) note.parentNode.removeChild(note);
             stats.applied++;
           };
           pre.onerror = function () {
@@ -471,6 +589,7 @@
             restoreCredit(item.link);
             markFail(d.sig);
             stats.failed++;
+            noteOffline(image, !!getKey());
           };
           pre.src = res.url;
         }, function () {
@@ -479,6 +598,7 @@
           restoreCredit(item.link);
           markFail(d.sig);
           stats.failed++;
+          noteOffline(image, !!getKey());
         });
       })(it, dish, img);
     }
