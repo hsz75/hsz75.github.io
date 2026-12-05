@@ -22,6 +22,9 @@
       return loadScript('pixabay_img.js', '按菜名配图 + 拍摄者同步');
     })
     .then(function () {
+      return loadScript('no_3d.js', '收起 3D 模型切换');
+    })
+    .then(function () {
       return loadScript('fandadazi-about-credits.inject.js', '关于页署名链接清理');
     });
 })();
