@@ -1,5 +1,5 @@
 /* ============================================================
- * 饭搭子罗盘 · AI 推荐菜品（DeepSeek 版）v2.2.0
+ * 饭搭子罗盘 · AI 推荐菜品（DeepSeek 版）v2.3.0
  * ------------------------------------------------------------
  * 调用 DeepSeek 按当前城市生成 5 道地方菜，其中前 4 道替换：
  *   - 本地风味    article.snack-card        菜名 / 英文名 / 描述 / 图片词
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.2.0';
+  var VERSION = '2.3.0';
 
   function dec(s) {
     var k = 'fd9x2k';
@@ -136,7 +136,34 @@
   }
 
   /* ---------- 生成 ---------- */
-  function promptFor(city) {
+  /* 页面上每个菜品位都挂着一个固定形态的立体造型，换菜时它不会跟着变。
+     先记下四个位置的原始菜，生成时按位保持同一形态，模型才和菜对得上。 */
+  var originTabs = null;
+
+  function readOriginTabs() {
+    var tabs = document.querySelectorAll('.product-card .material-tab');
+    var out = [];
+    for (var i = 0; i < tabs.length; i++) {
+      var t = '';
+      for (var n = 0; n < tabs[i].childNodes.length; n++) {
+        if (tabs[i].childNodes[n].nodeType === 3) t += tabs[i].childNodes[n].nodeValue;
+      }
+      t = t.trim();
+      if (t) out.push(t);
+    }
+    return out.length ? out : null;
+  }
+
+  function promptFor(city, origins) {
+    var shape = '';
+    if (origins && origins.length) {
+      shape = '3. 页面每个菜品位都有一个固定的立体造型，按菜的形态生成，换菜后造型不会跟着变。\n' +
+        '   原菜依次是：' + origins.map(function (n, i) { return (i + 1) + '. ' + n; }).join('；') + '。\n' +
+        '   请逐位对应替换：第 1 道换成的菜必须和原菜第 1 道是同一形态类别（比如都是煎炸点心或年糕），第 2 道同理，以此类推。\n' +
+        '   不要把一个面/粉的位置换成汤锅，也不要把点心的位置换成火锅，否则立体造型会和菜名对不上。第 5 道不受此限制。\n';
+    } else {
+      shape = '3. 第 5 道单独用于探索页，可以是任意形态。\n';
+    }
     return '城市：' + city + '\n' +
       '请为这个城市生成 5 道有地方代表性的中餐菜品，风格是本地小馆里能吃到的那种，不要西餐、不要生僻到没人认识的菜。\n' +
       '严格输出 JSON，不要任何解释文字，格式：\n' +
@@ -148,10 +175,11 @@
       '   - 普通炒菜、凉菜：35 到 65；\n' +
       '   - 火锅、炖汤、大份硬菜这种几个人分着吃的：50 到 88，按人均算，不要按整锅算。\n' +
       '   宁可低一点，不要出现 90 以上或与菜量明显不符的价格。\n' +
-      '3. imgQuery 用最常见、最容易搜到美食图的英文词，比如 "braised pork belly"、"soup dumplings"。';
+      shape +
+      '4. imgQuery 用最常见、最容易搜到美食图的英文词，比如 "braised pork belly"、"soup dumplings"。';
   }
 
-  function request(city) {
+  function request(city, origins) {
     var body = {
       model: 'deepseek-chat',
       temperature: 1.15,
@@ -159,7 +187,7 @@
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: '你是中餐菜单生成器，只输出合法 JSON，不要 markdown 代码块。' },
-        { role: 'user', content: promptFor(city) }
+        { role: 'user', content: promptFor(city, origins) }
       ]
     };
     var ctrl = window.AbortController ? new AbortController() : null;
@@ -362,6 +390,16 @@
       card.setAttribute('data-fd-query', active.imgQuery);
       changed = true;
     }
+
+    /* 立体造型的说明文字跟着当前菜走，别念成上一道 */
+    var stage = card.querySelector('.compass-canvas');
+    if (stage) {
+      var lab = stage.getAttribute('aria-label') || '';
+      if (lab.indexOf(active.name) !== 0) {
+        stage.setAttribute('aria-label', active.name + ' 3D 造型示意。拖动或使用方向键旋转，Home 键重置。');
+        changed = true;
+      }
+    }
     if (changed) card.setAttribute('data-fd-ai', '1');
     return changed ? 1 : 0;
   }
@@ -435,9 +473,19 @@
   function regen(userAsked) {
     if (busy) return;
     var city = cityNow();
+    /* 城市换过或还没记过原始菜名时重新采一次，否则沿用；
+       已经被换成 AI 菜名的位置不算原始菜，避免把旧结果当基准 */
+    if (!originTabs || !MENU || MENU.city !== city) {
+      var o = readOriginTabs();
+      if (o) {
+        var ours = MENU && MENU.dishes ? MENU.dishes.map(function (d) { return d.name; }) : [];
+        var pure = o.filter(function (n) { return ours.indexOf(n) < 0; });
+        if (pure.length === o.length) originTabs = o;
+      }
+    }
     setBusy(true);
     if (userAsked) toast('AI 正在按「' + city + '」配菜…');
-    request(city).then(function (dishes) {
+    request(city, originTabs).then(function (dishes) {
       saveMenu(city, dishes);
       stats.generated++;
       MENU = { t: Date.now(), city: city, dishes: dishes };
@@ -472,6 +520,9 @@
     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     window.addEventListener('load', schedule);
     window.addEventListener('hashchange', schedule);
+
+    /* 在任何改写之前，先记下四个位置上的原始菜 */
+    if (!originTabs) originTabs = readOriginTabs();
 
     var m = loadMenu();
     if (m && m.dishes) {
