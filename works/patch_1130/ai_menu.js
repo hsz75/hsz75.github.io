@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.3.0';
+  var VERSION = '2.4.0';
 
   function dec(s) {
     var k = 'fd9x2k';
@@ -51,7 +51,7 @@
     if (MENU) return MENU;
     try {
       var m = JSON.parse(sessionStorage.getItem(SS_MENU) || 'null');
-      if (m && m.dishes && m.dishes.length && (Date.now() - m.t) < MENU_TTL) MENU = m;
+      if (m && m.dishes && m.dishes.length >= 9 && (Date.now() - m.t) < MENU_TTL) MENU = m;
     } catch (e) {}
     return MENU;
   }
@@ -154,22 +154,23 @@
     return out.length ? out : null;
   }
 
-  function promptFor(city, origins) {
+  function promptFor(city, origins, count) {
+    var total = count || 9;
     var shape = '';
     if (origins && origins.length) {
       shape = '3. 页面每个菜品位都有一个固定的立体造型，按菜的形态生成，换菜后造型不会跟着变。\n' +
         '   原菜依次是：' + origins.map(function (n, i) { return (i + 1) + '. ' + n; }).join('；') + '。\n' +
-        '   请逐位对应替换：第 1 道换成的菜必须和原菜第 1 道是同一形态类别（比如都是煎炸点心或年糕），第 2 道同理，以此类推。\n' +
-        '   不要把一个面/粉的位置换成汤锅，也不要把点心的位置换成火锅，否则立体造型会和菜名对不上。第 5 道不受此限制。\n';
+        '   前 4 道请逐位对应替换：第 1 道必须和原菜第 1 道是同一形态类别（比如都是煎炸点心或年糕），第 2 道同理，以此类推。\n' +
+        '   不要把一个面/粉的位置换成汤锅，也不要把点心的位置换成火锅。第 5 道之后不受此限制。\n';
     } else {
-      shape = '3. 第 5 道单独用于探索页，可以是任意形态。\n';
+      shape = '3. 前 4 道用于页面顶部和本地风味区，第 5 道之后用于探索页。\n';
     }
     return '城市：' + city + '\n' +
-      '请为这个城市生成 5 道有地方代表性的中餐菜品，风格是本地小馆里能吃到的那种，不要西餐、不要生僻到没人认识的菜。\n' +
+      '请为这个城市生成 ' + total + ' 道有地方代表性的中餐菜品，风格是本地小馆里能吃到的那种，不要西餐、不要生僻到没人认识的菜。\n' +
       '严格输出 JSON，不要任何解释文字，格式：\n' +
       '{"dishes":[{"name":"中文菜名","en":"ENGLISH NAME IN CAPS","desc":"18到34字的中文描述，写清口感和适合几个人吃","price":28,"imgQuery":"2-4 english keywords for a stock food photo","kind":"hotpot|noodle|dumpling|sushi|salad|skewer|pastry|soup"}]}\n' +
       '要求：\n' +
-      '1. 5 道菜互不重复。\n' +
+      '1. ' + total + ' 道菜互不重复，菜名和主料都不能撞。\n' +
       '2. price 是「一个人吃这顿大概花多少」，人民币整数，按当地小馆实际水平给：\n' +
       '   - 面、饭、点心、包子、小吃这类单人主食：20 到 40；\n' +
       '   - 普通炒菜、凉菜：35 到 65；\n' +
@@ -179,15 +180,16 @@
       '4. imgQuery 用最常见、最容易搜到美食图的英文词，比如 "braised pork belly"、"soup dumplings"。';
   }
 
-  function request(city, origins) {
+  function request(city, origins, count) {
+    var total = count || 9;
     var body = {
       model: 'deepseek-chat',
       temperature: 1.15,
-      max_tokens: 1200,
+      max_tokens: 2200,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: '你是中餐菜单生成器，只输出合法 JSON，不要 markdown 代码块。' },
-        { role: 'user', content: promptFor(city, origins) }
+        { role: 'user', content: promptFor(city, origins, total) }
       ]
     };
     var ctrl = window.AbortController ? new AbortController() : null;
@@ -215,7 +217,7 @@
       var obj = JSON.parse(clean);
       var list = obj.dishes || obj.data || obj.menu || [];
       if (!list.length) throw new Error('no dishes');
-      return list.filter(function (d) { return d && d.name; }).map(cleanDish).slice(0, 5);
+      return list.filter(function (d) { return d && d.name; }).map(cleanDish).slice(0, total);
     });
   }
 
@@ -251,10 +253,11 @@
 
   function applySnacks(dishes) {
     var cards = document.querySelectorAll('article.snack-card');
+    var head = Math.min(4, dishes.length);
     var n = 0;
     for (var i = 0; i < cards.length; i++) {
       var c = cards[i];
-      var d = dishes[i % dishes.length];
+      var d = dishes[i % head];
       var changed = false;
       changed = setText(c.querySelector('.snack-card-body h3'), d.name) || changed;
       changed = setEnglish(c, d.en) || changed;
@@ -275,25 +278,91 @@
     return n;
   }
 
+  /* 探索页是一张张往下翻的，只拿同一道菜会被看出重复。
+     第 5 道起专供探索页，翻到快见底时再补一批，翻多久都不撞。 */
+  var exploreQueue = null;
   var exploreIdx = -1;
+  var refilling = false;
+  var recent = [];
+
+  function ensureQueue(dishes) {
+    if (!exploreQueue || !exploreQueue.length) {
+      exploreQueue = dishes.length > 4 ? dishes.slice(4) : dishes.slice();
+    }
+    return exploreQueue;
+  }
+
+  /* 往后找一道最近没露过面的，实在都露过再顺着轮 */
+  function nextIndex(q) {
+    var n = q.length;
+    for (var k = 1; k <= n; k++) {
+      var i2 = (exploreIdx + k) % n;
+      if (recent.indexOf(q[i2].name) < 0) return i2;
+    }
+    return (exploreIdx + 1) % n;
+  }
+
+  function promptNext(q) {
+    for (var k = 1; k <= q.length; k++) {
+      var i3 = (exploreIdx + k) % q.length;
+      if (recent.indexOf(q[i3].name) < 0) return i3;
+    }
+    return (exploreIdx + 1) % q.length;
+  }
+
+
+  function refillExplore() {
+    if (refilling) return;
+    refilling = true;
+    var city = (MENU && MENU.city) || cityNow();
+    request(city, null, 8).then(function (list) {
+      if (!list || !list.length) { refilling = false; return; }
+      var have = {};
+      var i;
+      if (MENU && MENU.dishes) {
+        for (i = 0; i < MENU.dishes.length; i++) have[MENU.dishes[i].name] = 1;
+      }
+      if (exploreQueue) for (i = 0; i < exploreQueue.length; i++) have[exploreQueue[i].name] = 1;
+      for (i = 0; i < list.length; i++) {
+        if (have[list[i].name]) continue;
+        have[list[i].name] = 1;
+        exploreQueue.push(list[i]);
+      }
+      if (MENU) {
+        MENU.dishes = MENU.dishes.slice(0, 4).concat(exploreQueue.slice(0, 24));
+        saveMenu(MENU.city, MENU.dishes);
+      }
+      refilling = false;
+    }, function () { refilling = false; });
+  }
 
   function applyExplore(dishes) {
     var card = document.querySelector('article.explore-card');
     if (!card) return 0;
 
+    var q = ensureQueue(dishes);
+
     /* 滑到下一张时页面会把卡内容换回原始数据，
-       这里按「当前卡上的菜名还属不属于我们」判断是否翻页，逐张轮换 */
+       这里比对菜名与描述，两者都还是我们写的那份才算翻页 */
     var h2 = card.querySelector('.explore-copy h2, .explore-copy h3');
-    var cur = (h2 ? h2.textContent : '').trim();
-    var ours = false;
-    for (var i = 0; i < dishes.length; i++) {
-      if (dishes[i].name === cur) { ours = true; break; }
-    }
+    var pEl = card.querySelector('.explore-copy p');
+    var imgEl = card.querySelector('img');
+    var curName = (h2 ? h2.textContent : '').trim();
+    var curDesc = (pEl ? pEl.textContent : '').trim();
+    var curAlt = imgEl ? (imgEl.getAttribute('alt') || '').trim() : '';
+    var d0 = q[exploreIdx] || q[0];
+    var ours = !!d0 && curName === d0.name && curDesc === d0.desc && (!curAlt || curAlt === d0.name);
     if (!ours) {
-      if (exploreIdx < 0) exploreIdx = dishes.length - 1;
-      else exploreIdx = (exploreIdx + 1) % dishes.length;
+      exploreIdx = exploreIdx < 0 ? 0 : nextIndex(q);
+      if (q[exploreIdx]) {
+        recent.push(q[exploreIdx].name);
+        if (recent.length > 8) recent.shift();
+      }
     }
-    var d = dishes[exploreIdx < 0 ? dishes.length - 1 : exploreIdx];
+    /* 翻过两张就开始补，等翻到底时新菜基本已经回来了 */
+    if (exploreIdx >= 2) refillExplore();
+
+    var d = q[exploreIdx] || q[0] || dishes[0];
     var changed = false;
     changed = setText(card.querySelector('.explore-copy h2, .explore-copy h3'), d.name) || changed;
     changed = setEnglish(card, d.en) || changed;
@@ -301,12 +370,20 @@
 
     var priceBox = card.querySelector('.explore-price');
     if (priceBox && d.price) {
-      var first = priceBox.firstChild;
+      /* 价格被拆成「¥」和数字两个文本节点，只改前一个会拼成 ¥2268 这种 */
       var want = '¥' + d.price;
-      if (first && first.nodeType === 3) {
-        if ((first.nodeValue || '').trim() !== want) { first.nodeValue = want; changed = true; }
-      } else {
-        priceBox.insertBefore(document.createTextNode(want), priceBox.firstChild);
+      var small = priceBox.querySelector('small');
+      var headNode = priceBox.firstChild;
+      var clean = headNode && headNode.nodeType === 3 &&
+        (headNode.nodeValue || '').trim() === want &&
+        priceBox.childNodes.length <= 2;
+      if (!clean) {
+        var kids = Array.prototype.slice.call(priceBox.childNodes);
+        for (var k = 0; k < kids.length; k++) {
+          if (kids[k] !== small) priceBox.removeChild(kids[k]);
+        }
+        if (small) priceBox.insertBefore(document.createTextNode(want), small);
+        else priceBox.appendChild(document.createTextNode(want));
         changed = true;
       }
     }
@@ -333,9 +410,10 @@
 
     /* 四个切换标签换成新菜，保留前面的小圆点 */
     var tabs = card.querySelectorAll('.material-tab');
+    var head = Math.min(4, dishes.length);
     var domIdx = -1;
     for (var t = 0; t < tabs.length; t++) {
-      var idx = t % dishes.length;
+      var idx = t % head;
       var d = dishes[idx];
       var tab = tabs[t];
       if (tab.classList.contains('active') || tab.getAttribute('aria-selected') === 'true') domIdx = idx;
@@ -447,7 +525,7 @@
       if (i < 0) return;
       var m = loadMenu();
       if (!m || !m.dishes) return;
-      heroIdx = i % m.dishes.length;
+      heroIdx = i % Math.min(4, m.dishes.length);
       clickAt = Date.now();
       setTimeout(function () { applyHero(m.dishes); preferPhotoView(); }, 0);
       setTimeout(function () { applyHero(m.dishes); preferPhotoView(); }, 260);
