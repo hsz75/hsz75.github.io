@@ -16,16 +16,32 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.0';
-  if (window.__fdNo3D) return;
+  var VERSION = '1.2.0';
+  if (window.__fdNo3D && window.__fdNo3D.v === VERSION) return;
 
   var STYLE_ID = 'fd-no3d-style';
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return;
     var st = document.createElement('style');
     st.id = STYLE_ID;
-    st.textContent = '.dish-view-switch{display:none!important}';
+    st.textContent = '.dish-view-switch,[class*="dish-view-switch"]{display:none!important}';
     (document.head || document.documentElement).appendChild(st);
+  }
+
+  /* 类名兜底：按按钮上的文字再收一遍，页面改类名也不会漏 */
+  function sweep() {
+    var bs = document.querySelectorAll('button,[role="button"]');
+    for (var i = 0; i < bs.length; i++) {
+      var t = (bs[i].textContent || '').trim();
+      if (!/^3D\s*模型$|^三维模型$/.test(t)) continue;
+      var box = bs[i].closest ? bs[i].closest('.dish-view-switch,.segmented,[class*="view-switch"]') : null;
+      (box || bs[i].parentElement || bs[i]).style.display = 'none';
+    }
+    /* 入口收起后，那几句「拖动可旋转 3D 模型」的提示也就没着落了，一并收掉 */
+    var tips = document.querySelectorAll('small,[class*="hint"],[class*="tip"],[class*="caption"]');
+    for (var k = 0; k < tips.length; k++) {
+      if (/3D\s*模型/.test(tips[k].textContent || '')) tips[k].style.display = 'none';
+    }
   }
 
   /* 停在 3D 时切回实拍图 */
@@ -56,6 +72,7 @@
 
   function tick() {
     ensureStyle();
+    sweep();
     toPhoto();
     tidyBar();
   }
@@ -82,7 +99,7 @@
     setTimeout(toPhoto, 1400);
   }
 
-  window.__fdNo3D = { version: VERSION, run: tick };
+  window.__fdNo3D = { version: VERSION, v: VERSION, run: tick };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { setTimeout(run, 400); });
