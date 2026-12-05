@@ -1,5 +1,5 @@
 /* ============================================================
- * 饭搭子罗盘 · AI 推荐菜品（DeepSeek 版）v2.0.0
+ * 饭搭子罗盘 · AI 推荐菜品（DeepSeek 版）v2.1.0
  * ------------------------------------------------------------
  * 调用 DeepSeek 按当前城市生成 5 道地方菜，其中前 4 道替换：
  *   - 本地风味    article.snack-card        菜名 / 英文名 / 描述 / 图片词
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '2.0.0';
+  var VERSION = '2.1.0';
 
   function dec(s) {
     var k = 'fd9x2k';
@@ -259,6 +259,8 @@
     return 0;
   }
 
+  var heroIdx = 0;
+
   function applyHero(dishes) {
     var card = document.querySelector('.product-card');
     if (!card) return 0;
@@ -266,12 +268,12 @@
 
     /* 四个切换标签换成新菜，保留前面的小圆点 */
     var tabs = card.querySelectorAll('.material-tab');
-    var activeIdx = 0;
+    var domIdx = -1;
     for (var t = 0; t < tabs.length; t++) {
       var idx = t % dishes.length;
       var d = dishes[idx];
       var tab = tabs[t];
-      if (tab.classList.contains('active') || tab.getAttribute('aria-selected') === 'true') activeIdx = idx;
+      if (tab.classList.contains('active') || tab.getAttribute('aria-selected') === 'true') domIdx = idx;
 
       if (tab.getAttribute('title') !== d.desc) { tab.setAttribute('title', d.desc); changed = true; }
 
@@ -289,6 +291,14 @@
       }
     }
 
+    /* 标记读不到时沿用上一次点选的序号，而不是退回第一道；
+       刚点过标签的这段时间里以点选序号为准，避免读到尚未刷新的旧标记 */
+    var freshClick = Date.now() - clickAt < 700;
+    if (domIdx >= 0 && domIdx !== heroIdx && !freshClick) {
+      heroIdx = domIdx;
+      photoTries = 0;
+    }
+    var activeIdx = freshClick ? heroIdx : (domIdx >= 0 ? domIdx : heroIdx);
     var active = dishes[activeIdx] || dishes[0];
 
     if (setText(card.querySelector('.product-name'), active.name)) changed = true;
@@ -323,7 +333,7 @@
   /* 3D 造型没法按新菜重建，切到「真实图片」用实拍图顶上 */
   var photoTries = 0;
   function preferPhotoView() {
-    if (photoTries >= 6) return;
+    if (photoTries >= 8) return;
     var btns = document.querySelectorAll('.dish-view-switch button');
     for (var i = 0; i < btns.length; i++) {
       if (/真实图片/.test(btns[i].textContent || '') && btns[i].getAttribute('aria-pressed') !== 'true') {
@@ -334,6 +344,29 @@
     }
   }
 
+  /* 点标签时先记下序号并立即重写，不等页面的状态更新 */
+  var boundCard = null;
+  var clickAt = 0;
+  function bindHeroTabs() {
+    var card = document.querySelector('.product-card');
+    if (!card || card === boundCard || !card.addEventListener) return;
+    boundCard = card;
+    card.addEventListener('click', function (e) {
+      var t = e.target && e.target.closest ? e.target.closest('.material-tab') : null;
+      if (!t || !card.contains(t)) return;
+      var list = Array.prototype.slice.call(card.querySelectorAll('.material-tab'));
+      var i = list.indexOf(t);
+      if (i < 0) return;
+      var m = loadMenu();
+      if (!m || !m.dishes) return;
+      heroIdx = i % m.dishes.length;
+      clickAt = Date.now();
+      photoTries = 0;
+      setTimeout(function () { applyHero(m.dishes); preferPhotoView(); }, 0);
+      setTimeout(function () { applyHero(m.dishes); preferPhotoView(); }, 260);
+    }, true);
+  }
+
   function applyAll() {
     var m = loadMenu();
     if (!m || !m.dishes) return;
@@ -342,6 +375,7 @@
     n += applyExplore(m.dishes);
     n += applyHero(m.dishes);
     preferPhotoView();
+    bindHeroTabs();
     if (n) {
       stats.applied += n;
     }
